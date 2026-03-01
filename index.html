@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>日本全国スタンプラリー</title>
+    
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+    <style>
+        body { margin: 0; padding: 0; font-family: "Helvetica Neue", Arial, sans-serif; background: #f0f2f5; color: #333; overflow: hidden; }
+        .page { display: none; height: calc(100vh - 60px); overflow-y: auto; width: 100vw; -webkit-overflow-scrolling: touch; }
+        .page.active { display: block; }
+
+        /* --- 認証画面 --- */
+        #login-screen { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: linear-gradient(135deg, #74ebd5 0%, #9face6 100%); z-index: 99999; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 20px; }
+        .login-box { background: white; padding: 30px; border-radius: 15px; box-shadow: 0 10px 25px rgba(0,0,0,0.2); width: 100%; max-width: 350px; text-align: center; }
+        .login-input { width: 100%; padding: 12px; margin-bottom: 15px; border: 1px solid #ddd; border-radius: 8px; font-size: 16px; box-sizing: border-box; }
+        .login-btn { width: 100%; padding: 12px; background: #007bff; color: white; border: none; border-radius: 8px; font-size: 16px; font-weight: bold; cursor: pointer; }
+        .toggle-btn { background: none; border: none; color: #007bff; cursor: pointer; text-decoration: underline; margin-top: 10px; }
+
+        /* --- マップ --- */
+        #map { height: 100%; width: 100%; background: #e5e3df; }
+        #info { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 1000; background: rgba(255, 255, 255, 0.95); padding: 8px 16px; border-radius: 30px; font-weight: bold; box-shadow: 0 2px 10px rgba(0,0,0,0.2); font-size: 11px; pointer-events: none; }
+        .current-loc-btn { position: absolute; bottom: 90px; right: 20px; z-index: 1000; background: white; width: 50px; height: 50px; border-radius: 50%; display: flex; justify-content: center; align-items: center; box-shadow: 0 4px 10px rgba(0,0,0,0.3); font-size: 24px; }
+        .logout-btn { position: absolute; top: 10px; left: 10px; z-index: 1000; background: white; padding: 5px 10px; border-radius: 5px; font-size: 10px; cursor: pointer; box-shadow: 0 2px 5px rgba(0,0,0,0.2); }
+
+        /* チェックインボタン */
+        #checkin-area { display: none; position: fixed; bottom: 80px; left: 50%; transform: translateX(-50%); z-index: 2000; text-align: center; width: 100%; pointer-events: none; }
+        #checkin-btn { pointer-events: auto; padding: 15px 40px; background: #ff5722; color: white; border: none; border-radius: 50px; font-weight: bold; font-size: 18px; box-shadow: 0 4px 15px rgba(255, 87, 34, 0.5); animation: pulse 1.5s infinite; }
+        @keyframes pulse { 0% { transform: scale(1); } 50% { transform: scale(1.05); } 100% { transform: scale(1); } }
+
+        /* --- コンテンツ --- */
+        .content-container { padding: 15px; padding-bottom: 80px; }
+        .section-title { text-align: center; margin: 10px 0 20px 0; font-size: 20px; }
+
+        /* スタンプ帳 */
+        .region-section { margin-bottom: 25px; background: white; padding: 15px; border-radius: 10px; box-shadow: 0 2px 5px rgba(0,0,0,0.05); }
+        .region-title { font-size: 17px; font-weight: bold; color: #fff; background: #007bff; padding: 8px 12px; border-radius: 5px; margin-bottom: 10px; }
+        .pref-title { font-size: 13px; font-weight: bold; color: #555; border-left: 4px solid #e67e22; padding-left: 8px; margin: 12px 0 8px 0; }
+        .stamp-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+        .stamp-card { background: #fff; border-radius: 8px; padding: 8px 4px; text-align: center; border: 1px solid #eee; filter: grayscale(100%); opacity: 0.5; }
+        .stamp-card.collected { filter: grayscale(0%); opacity: 1; border: 2px solid #ffcc00; background: #fffdf5; }
+        .stamp-icon-img { width: 32px; height: 32px; object-fit: contain; }
+        .stamp-name { font-size: 8px; font-weight: bold; margin-top: 4px; line-height: 1.2; }
+
+        /* ★★★ ミッション改善 ★★★ */
+        .mission-category-title { font-size: 14px; color: #fff; background: #444; padding: 6px 12px; border-radius: 4px; margin: 20px 0 10px 0; font-weight: bold; }
+        .mission-card { background: white; border-radius: 10px; padding: 15px; margin-bottom: 15px; box-shadow: 0 2px 4px rgba(0,0,0,0.05); border-left: 5px solid #ccc; position: relative; }
+        .mission-card.completed { border-left: 5px solid #ffcc00; background: #fffdf0; }
+        .mission-header { display: flex; justify-content: space-between; font-size: 15px; font-weight: bold; margin-bottom: 5px; }
+        .mission-bonus { color: #ff5722; font-size: 12px; }
+        .mission-desc { font-size: 11px; color: #666; margin-bottom: 10px; }
+        
+        /* 達成条件リスト */
+        .mission-targets { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 10px; border-top: 1px dashed #eee; padding-top: 10px; }
+        .target-tag { font-size: 10px; background: #f0f0f0; padding: 2px 8px; border-radius: 10px; color: #888; }
+        .target-tag.done { background: #d4edda; color: #155724; font-weight: bold; }
+
+        .progress-container { background: #eee; border-radius: 4px; height: 8px; width: 100%; overflow: hidden; margin-top: 10px; }
+        .progress-bar { height: 100%; background: #28a745; width: 0%; transition: width 0.5s; }
+        .completed-stamp { position: absolute; top: 5px; right: 5px; color: #ffcc00; font-weight: bold; font-size: 10px; border: 2px solid; padding: 2px 5px; transform: rotate(-10deg); display: none; background: white; z-index: 1; }
+        .mission-card.completed .completed-stamp { display: block; }
+
+        /* ランキング */
+        .rank-tabs { display: flex; justify-content: center; gap: 10px; margin-bottom: 20px; }
+        .rank-tab { padding: 8px 20px; border: 1px solid #007bff; border-radius: 20px; color: #007bff; cursor: pointer; font-size: 12px; font-weight: bold; }
+        .rank-tab.active { background: #007bff; color: white; }
+        #ranking-table { width: 100%; border-collapse: collapse; background: white; border-radius: 10px; overflow: hidden; box-shadow: 0 2px 5px rgba(0,0,0,0.05); }
+        #ranking-table th { background: #f8f9fa; color: #888; font-size: 12px; padding: 12px; text-align: left; }
+        #ranking-table td { padding: 12px; border-bottom: 1px solid #eee; font-size: 14px; }
+
+        /* メニュー */
+        .bottom-nav { position: fixed; bottom: 0; left: 0; width: 100%; height: 60px; background: white; display: flex; justify-content: space-around; align-items: center; box-shadow: 0 -2px 10px rgba(0,0,0,0.1); z-index: 9999; }
+        .nav-item { text-align: center; flex: 1; color: #999; font-size: 18px; cursor: pointer; }
+        .nav-item.active { color: #007bff; }
+        .nav-text { font-size: 9px; font-weight: bold; display: block; }
+    </style>
+</head>
+<body>
+
+    <div id="login-screen">
+        <div class="login-box">
+            <h2 style="margin-top:0;">🇯🇵 全国ラリー</h2>
+            <input type="email" id="email" class="login-input" placeholder="メールアドレス">
+            <input type="password" id="password" class="login-input" placeholder="パスワード">
+            <div id="nickname-field" style="display:none;"><input type="text" id="signup-nickname" class="login-input" placeholder="ニックネーム"></div>
+            <button class="login-btn" id="auth-action-btn" onclick="handleLogin()">ログイン</button>
+            <button class="toggle-btn" id="toggle-auth-btn" onclick="toggleAuthMode()">新規登録はこちら</button>
+            <div id="auth-msg" style="color:red; margin-top:10px; font-size:12px; height:15px;"></div>
+        </div>
+    </div>
+
+    <div id="app-content" style="display:none;">
+        <div id="page-map" class="page active">
+            <div id="info">現在地取得中...</div>
+            <div class="logout-btn" onclick="handleLogout()">ログアウト</div>
+            <div id="map"></div>
+            <div class="current-loc-btn" onclick="flyToCurrentLocation()">◎</div>
+            <div id="checkin-area"><button id="checkin-btn" onclick="executeCheckIn()">📍 スタンプを押す！</button></div>
+        </div>
+
+        <div id="page-stamps" class="page"><div class="content-container"><h2 class="section-title">✨ スタンプ帳</h2><div id="stamp-book-container"></div></div></div>
+        <div id="page-missions" class="page"><div class="content-container"><h2 class="section-title">🔥 ミッション一覧</h2><div id="mission-container"></div></div></div>
+        <div id="page-ranking" class="page">
+            <div class="content-container">
+                <h2 class="section-title">🏆 ランキング</h2>
+                <div style="text-align:center; margin-bottom:15px; background:white; padding:15px; border-radius:10px;">
+                    <b id="display-nickname">ゲスト</b><br>
+                    <span style="font-size:12px; color:#666;">累計: <span id="score-total">0</span> pt / 今月: <span id="score-month">0</span> pt</span>
+                    <br><button onclick="saveScore()" style="margin-top:10px; padding:6px 16px; background:#28a745; color:white; border:none; border-radius:5px; font-weight:bold;">スコア送信</button>
+                </div>
+                <div class="rank-tabs">
+                    <div class="rank-tab active" id="tab-total" onclick="switchRanking('total')">全期間</div>
+                    <div class="rank-tab" id="tab-month" onclick="switchRanking('month')">今月</div>
+                </div>
+                <table id="ranking-table"><thead><tr><th>順位</th><th>名</th><th style="text-align:right;">点</th></tr></thead><tbody id="ranking-body"></tbody></table>
+            </div>
+        </div>
+
+        <div class="bottom-nav">
+            <div class="nav-item active" onclick="switchPage('map')">🗺️<span class="nav-text">マップ</span></div>
+            <div class="nav-item" onclick="switchPage('stamps')">✨<span class="nav-text">スタンプ</span></div>
+            <div class="nav-item" onclick="switchPage('missions')">🔥<span class="nav-text">ミッション</span></div>
+            <div class="nav-item" onclick="switchPage('ranking')">🏆<span class="nav-text">順位</span></div>
+        </div>
+    </div>
+
+    <script>
+        const SUPABASE_URL = 'https://jiwgmmikiolghqaixspq.supabase.co'; 
+        const SUPABASE_KEY = 'sb_publishable_Dcghh3gGDIosZzICZEOKdg_RiqTLi7R'; 
+        const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+        let isSignupMode = false, currentUser = null;
+        window.onload = async () => {
+            const { data: { session } } = await supabaseClient.auth.getSession();
+            if (session) { currentUser = session.user; showApp(); }
+        };
+
+        function toggleAuthMode() { isSignupMode = !isSignupMode; document.getElementById('nickname-field').style.display = isSignupMode ? 'block' : 'none'; document.getElementById('auth-action-btn').innerText = isSignupMode ? '登録' : 'ログイン'; }
+
+        async function handleLogin() {
+            const email = document.getElementById('email').value, password = document.getElementById('password').value;
+            if (isSignupMode) {
+                const nickname = document.getElementById('signup-nickname').value;
+                const { error } = await supabaseClient.auth.signUp({ email, password, options: { data: { nickname } } });
+                if (error) alert(error.message); else location.reload();
+            } else {
+                const { data, error } = await supabaseClient.auth.signInWithPassword({ email, password });
+                if (error) alert(error.message); else { currentUser = data.user; showApp(); }
+            }
+        }
+        function handleLogout() { supabaseClient.auth.signOut(); location.reload(); }
+        function showApp() { document.getElementById('login-screen').style.display = 'none'; document.getElementById('app-content').style.display = 'block'; document.getElementById('display-nickname').innerText = currentUser?.user_metadata?.nickname || "ゲスト"; updateStampBook(); }
+
+        const map = L.map('map', { preferCanvas: true }).setView([36.5, 138.0], 5);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+
+        const commonIconConfigs = { iconSize: [32, 32], iconAnchor: [16, 32], popupAnchor: [0, -32] };
+        const icons = {
+            castle: L.icon({ iconUrl: 'https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEhcDXuAfjU7L1Swiq2-k6cIhNxnkdfrLcUQnkzB-Hd-Jz-fkG6jjGjCEzvcKTqNSUtgUGoC2MlqGvWoMjIkv1qJt4ALMc7TCSjHdXJ4yeIa90XEiLv4OJqsqfVMvHq2Mo8hLVoBIEUkkvFw/s800/landmark_oosakajou.png', ...commonIconConfigs }),
+            shrine: L.icon({ iconUrl: 'https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEiNiH39_fhZhuVwWRJdgjIiOGOYibDQTQJwGrXFZZ1geQNQEZhBy_y8G6mjMPxoAt4zezPZezlaayQyiYv32mtc-XD8xCTwe45ypQhNrczkgMc06WxHN4gnAS51SLL369ne-Myk3wLzqNY/s800/building_tera.png', ...commonIconConfigs }),
+            landmark: L.icon({ iconUrl: 'https://cdn-icons-png.flaticon.com/512/3177/3177361.png', ...commonIconConfigs }),
+            onsen: L.icon({ iconUrl: 'https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEighClVza9k0s0XqZYb56j5mWotcHJqu4WaIB7TJri-4CS1gLwTNA2uosrYOnzbefjS_8WTBGgJUfkk_rnq_XjeuvZ4rr6QVffPTIRaWtXGLgN4hRE_WibLzEGFcCPRMFzEGqCIXM0ZGK1a/s1600/mark_onsen.png', ...commonIconConfigs }),
+            other: L.icon({ iconUrl: 'https://cdn-icons-png.flaticon.com/512/1077/1077114.png', ...commonIconConfigs })
+        };
+
+        const spots = [
+            { name: "札幌時計台", lat: 43.062, lng: 141.353, pt: 30, type: 'landmark', region: '北海道・東北', pref: '北海道' },
+            { name: "五稜郭", lat: 41.796, lng: 140.756, pt: 50, type: 'castle', region: '北海道・東北', pref: '北海道', tags: ['castle'] },
+            { name: "中尊寺金色堂", lat: 39.001, lng: 141.103, pt: 50, type: 'shrine', region: '北海道・東北', pref: '岩手県', tags: ['shrine'] },
+            { name: "松島", lat: 38.371, lng: 141.059, pt: 50, type: 'landmark', region: '北海道・東北', pref: '宮城県', tags: ['sankei'] },
+            { name: "東京タワー", lat: 35.658, lng: 139.745, pt: 30, type: 'landmark', region: '関東', pref: '東京都' },
+            { name: "浅草寺", lat: 35.714, lng: 139.796, pt: 20, type: 'shrine', region: '関東', pref: '東京都', tags: ['shrine'] },
+            { name: "草津温泉", lat: 36.623, lng: 138.596, pt: 40, type: 'onsen', region: '関東', pref: '群馬県', tags: ['meisen', 'onsen'] },
+            { name: "富士山頂", lat: 35.360, lng: 138.727, pt: 100, type: 'landmark', region: '中部', pref: '静岡県' },
+            { name: "名古屋城", lat: 35.184, lng: 136.900, pt: 40, type: 'castle', region: '中部', pref: '愛知県', tags: ['meijo', 'castle'] },
+            { name: "下呂温泉", lat: 35.806, lng: 137.240, pt: 40, type: 'onsen', region: '中部', pref: '岐阜県', tags: ['meisen', 'onsen'] },
+            { name: "道頓堀", lat: 34.669, lng: 135.501, pt: 10, type: 'landmark', region: '近畿', pref: '大阪府' },
+            { name: "大阪城", lat: 34.687, lng: 135.526, pt: 20, type: 'castle', region: '近畿', pref: '大阪府', tags: ['castle'] },
+            { name: "清水寺", lat: 34.994, lng: 135.783, pt: 20, type: 'shrine', region: '近畿', pref: '京都府', tags: ['shrine'] },
+            { name: "天橋立", lat: 35.569, lng: 135.191, pt: 50, type: 'landmark', region: '近畿', pref: '京都府', tags: ['sankei'] },
+            { name: "姫路城", lat: 34.839, lng: 134.693, pt: 50, type: 'castle', region: '近畿', pref: '兵庫県', tags: ['meijo', 'castle'] },
+            { name: "有馬温泉", lat: 34.7968, lng: 135.247, pt: 40, type: 'onsen', region: '近畿', pref: '兵庫県', tags: ['meisen', 'onsen'] },
+            { name: "東大寺", lat: 34.688, lng: 135.839, pt: 20, type: 'shrine', region: '近畿', pref: '奈良県', tags: ['shrine'] },
+            { name: "厳島神社", lat: 34.296, lng: 132.319, pt: 50, type: 'shrine', region: '中国・四国', pref: '広島県', tags: ['sankei', 'shrine'] },
+            { name: "熊本城", lat: 32.806, lng: 130.705, pt: 40, type: 'castle', region: '九州・沖縄', pref: '熊本県', tags: ['meijo', 'castle'] },
+            { name: "首里城", lat: 26.217, lng: 127.719, pt: 30, type: 'castle', region: '九州・沖縄', pref: '沖縄県', tags: ['castle'] }
+        ];
+
+        spots.forEach(s => L.marker([s.lat, s.lng], { icon: icons[s.type] }).addTo(map).bindPopup(s.name));
+        let userMarker = L.circleMarker([0, 0], { color: '#fff', fillColor: '#007bff', fillOpacity: 1, weight: 3, radius: 8 }).addTo(map);
+
+        let checkedInSpots = JSON.parse(localStorage.getItem('myStamps')) || [];
+        let completedMissions = JSON.parse(localStorage.getItem('myMissions')) || [];
+
+        const missionDefinitions = [
+            { id: 'japan_all', category: 'national', title: "日本一周", desc: "全国全てのスポットを回る", bonus: 1000, filter: s => true },
+            { id: 'sankei', category: 'national', title: "日本三景", desc: "松島・天橋立・宮島のセット", bonus: 500, filter: s => s.tags?.includes('sankei') },
+            { id: 'meijo', category: 'national', title: "三名城", desc: "姫路・名古屋・熊本城のセット", bonus: 500, filter: s => s.tags?.includes('meijo') },
+            { id: 'meisen', category: 'national', title: "三名泉", desc: "有馬・草津・下呂温泉のセット", bonus: 500, filter: s => s.tags?.includes('meisen') },
+            { id: 'kinki_all', category: 'kinki', title: "近畿制覇", desc: "近畿地方をすべて制覇", bonus: 300, filter: s => s.region === '近畿' },
+            { id: 'kinki_castle', category: 'kinki', title: "近畿の名城巡り", desc: "近畿内のお城をコンプリート", bonus: 150, filter: s => s.region === '近畿' && s.tags?.includes('castle') }
+        ];
+
+        const missionCategories = [{id:'national', name:'👑 全国・共通ミッション'}, {id:'kinki', name:'🏯 近畿限定ミッション'}];
+
+        function isCheckedIn(n) { return checkedInSpots.some(s => s.name === n); }
+        function calculatePoints() {
+            const now = new Date(); let t = 0, m = 0;
+            checkedInSpots.forEach(s => { const spot = spots.find(x => x.name === s.name); if(spot){ t += spot.pt; if(new Date(s.date).getMonth() === now.getMonth()) m += spot.pt; } });
+            completedMissions.forEach(mi => { const def = missionDefinitions.find(x => x.id === mi.id); if(def){ t += def.bonus; if(new Date(mi.date).getMonth() === now.getMonth()) m += def.bonus; } });
+            return { total: t, month: m };
+        }
+
+        function updateStampBook() {
+            const container = document.getElementById('stamp-book-container');
+            container.innerHTML = '';
+            const scores = calculatePoints();
+            document.getElementById('score-total').innerText = scores.total;
+            document.getElementById('score-month').innerText = scores.month;
+
+            const regions = [...new Set(spots.map(s => s.region))];
+            regions.forEach(region => {
+                const section = document.createElement('div'); section.className = 'region-section';
+                section.innerHTML = `<div class="region-title">${region}</div>`;
+                const regionSpots = spots.filter(s => s.region === region);
+                const prefs = [...new Set(regionSpots.map(s => s.pref))];
+                prefs.forEach(pref => {
+                    section.innerHTML += `<div class="pref-title">${pref}</div>`;
+                    const grid = document.createElement('div'); grid.className = 'stamp-grid';
+                    spots.filter(s => s.pref === pref).forEach(spot => {
+                        const got = checkedInSpots.find(x => x.name === spot.name);
+                        const card = document.createElement('div'); card.className = `stamp-card ${got ? 'collected' : ''}`;
+                        card.innerHTML = `<img src="${icons[spot.type].options.iconUrl}" class="stamp-icon-img"><div class="stamp-name">${spot.name}</div>`;
+                        grid.appendChild(card);
+                    });
+                    section.appendChild(grid);
+                });
+                container.appendChild(section);
+            });
+            updateMissions();
+        }
+
+        // --- ★ ミッション表示の改善 ★ ---
+        function updateMissions() {
+            const container = document.getElementById('mission-container');
+            container.innerHTML = '';
+            missionCategories.forEach(cat => {
+                const filtered = missionDefinitions.filter(m => m.category === cat.id);
+                if(filtered.length === 0) return;
+                container.innerHTML += `<div class="mission-category-title">${cat.name}</div>`;
+                
+                filtered.forEach(m => {
+                    const targets = spots.filter(m.filter);
+                    const gotCount = targets.filter(s => isCheckedIn(s.name)).length;
+                    const total = targets.length;
+                    const isDone = completedMissions.some(x => x.id === m.id);
+                    
+                    // 自動達成判定
+                    if(gotCount === total && !isDone && total > 0){
+                        completedMissions.push({ id: m.id, date: new Date().toISOString() });
+                        localStorage.setItem('myMissions', JSON.stringify(completedMissions));
+                        alert(`ミッション達成！: ${m.title}`); updateStampBook();
+                    }
+
+                    const percent = Math.floor((gotCount / total) * 100);
+
+                    // ターゲットスポットのタグ生成
+                    const targetTagsHtml = targets.map(s => {
+                        const done = isCheckedIn(s.name);
+                        return `<span class="target-tag ${done ? 'done' : ''}">${done ? '✅ ' : ''}${s.name}</span>`;
+                    }).join('');
+
+                    container.innerHTML += `
+                        <div class="mission-card ${isDone ? 'completed' : ''}">
+                            <div class="completed-stamp">CLEAR</div>
+                            <div class="mission-header"><span>${m.title}</span><span class="mission-bonus">+${m.bonus}pt</span></div>
+                            <div class="mission-desc">${m.desc}</div>
+                            <div class="progress-container"><div class="progress-bar" style="width:${percent}%"></div></div>
+                            <div style="font-size:10px; color:#888; margin-top:5px; text-align:right;">達成状況: ${gotCount}/${total}</div>
+                            <div class="mission-targets">${targetTagsHtml}</div>
+                        </div>`;
+                });
+            });
+        }
+
+        async function saveScore() {
+            const nickname = currentUser?.user_metadata?.nickname || "ゲスト", pts = calculatePoints();
+            const { error } = await supabaseClient.from('rankings').upsert({ nickname, total_points: pts.total, monthly_points: pts.month }, { onConflict: 'nickname' });
+            if(error) alert(error.message); else { alert("スコアを送信しました！"); fetchRanking(); }
+        }
+
+        async function fetchRanking() {
+            const col = currentRankingMode === 'total' ? 'total_points' : 'monthly_points';
+            const { data } = await supabaseClient.from('rankings').select('*').order(col, { ascending: false }).limit(20);
+            document.getElementById('ranking-body').innerHTML = (data || []).map((r, i) => {
+                const icon = i===0?'🥇':i===1?'🥈':i===2?'🥉':`${i+1}`;
+                return `<tr><td>${icon}</td><td><b>${r.nickname}</b></td><td style="text-align:right;">${r[col]}</td></tr>`;
+            }).join('');
+        }
+
+        let currentRankingMode = 'total';
+        function switchRanking(m) { currentRankingMode = m; document.getElementById('tab-total').classList.toggle('active', m === 'total'); document.getElementById('tab-month').classList.toggle('active', m === 'month'); fetchRanking(); }
+
+        let currentPos = null, spotInRange = null, lastCheckTime = 0;
+        if ("geolocation" in navigator) {
+            navigator.geolocation.watchPosition(p => {
+                const lat = p.coords.latitude, lng = p.coords.longitude;
+                currentPos = { lat, lng }; userMarker.setLatLng([lat, lng]);
+                const now = Date.now();
+                if (now - lastCheckTime > 2000) {
+                    spotInRange = spots.find(s => {
+                        const R = 6371000, dL = (s.lat - lat) * Math.PI / 180, dG = (s.lng - lng) * Math.PI / 180;
+                        const a = Math.sin(dL/2)**2 + Math.cos(lat*Math.PI/180)*Math.cos(s.lat*Math.PI/180)*Math.sin(dG/2)**2;
+                        return (R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a))) < 50 && !isCheckedIn(s.name);
+                    });
+                    document.getElementById('checkin-area').style.display = spotInRange ? 'block' : 'none';
+                    lastCheckTime = now;
+                }
+                document.getElementById('info').innerText = `現在地: ${lat.toFixed(3)}, ${lng.toFixed(3)}`;
+            }, null, { enableHighAccuracy: true });
+        }
+
+        function executeCheckIn() { if(!spotInRange) return; checkedInSpots.push({ name: spotInRange.name, date: new Date().toISOString() }); localStorage.setItem('myStamps', JSON.stringify(checkedInSpots)); alert(`ゲット: ${spotInRange.name}!`); updateStampBook(); }
+        function flyToCurrentLocation() { if(currentPos) map.flyTo([currentPos.lat, currentPos.lng], 15); }
+        function switchPage(p) {
+            document.querySelectorAll('.page').forEach(el => el.classList.remove('active'));
+            document.getElementById(`page-${p}`).classList.add('active');
+            document.querySelectorAll('.nav-item').forEach((el, i) => el.classList.toggle('active', ['map','stamps','missions','ranking'][i] === p));
+            if (p === 'map') setTimeout(() => map.invalidateSize(), 100);
+            if (p === 'ranking') fetchRanking();
+        }
+    </script>
+</body>
+</html>
